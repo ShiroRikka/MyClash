@@ -28,7 +28,6 @@ const keepNodes = [
   { type: "socks5", name: "Socks5Alias", server: "u.com", port: 1080 },
   { type: "http", name: "Http1", server: "w.com", port: 8080 },
   { type: "shadowquic", name: "SQ1", server: "x.com", port: 443, password: "p", sni: "x.com" },
-  { type: "tls", name: "Tls1", server: "y.com", port: 443, sni: "y.com" },
   { type: "ssh", name: "Ssh1", server: "z.com", port: 22, username: "u", password: "p" },
 ]
 
@@ -42,6 +41,8 @@ const dropNodes = [
   { type: "hy2", name: "Hy2Alias", server: "i.com", port: 443, password: "p", sni: "i.com", up: 50, down: 50 },
   { type: "shadowsocks", name: "Ss2Alias", server: "e.com", port: 443, password: "p", method: "aes-256-gcm" },
   { type: "sockss", name: "SockssAlias", server: "v.com", port: 1080 },
+  // 内核不识别的 type（v1.19.33 实测 unsupport proxy type: tls），v4.43 起整类丢弃
+  { type: "tls", name: "Tls1", server: "y.com", port: 443, sni: "y.com" },
   // 文档收录但脚本未归类的类型
   { type: "easytier", name: "EasyTier1", server: "et.com", port: 2443, "peer-id": "x" },
   { type: "tailscale", name: "Tailscale1", server: "ts.com", port: 41641, key: "x" },
@@ -80,16 +81,21 @@ for (const n of dropNodes) {
   check(!outputNames.has(n.name), `不应保留的节点出现：${n.name}`)
 }
 
+// 3.5 socks 改写：type: socks 应输出为 socks5（内核只认 socks5）
+const socksOut = result.proxies.find(p => p.name === "Socks1")
+check(!!socksOut && socksOut.type === "socks5", `Socks1 的 type 应改写为 socks5，实际 ${socksOut && socksOut.type}`)
+
 // 4. proxy-groups：所有协议都应有对应分组
 const groupNames = new Set(result["proxy-groups"].map(g => g.name))
 const expectedMainGroups = [
   "Hysteria2", "Hysteria", "TUIC", "Masque", "AnyTLS", "VLESS",
   "VMess", "Shadowsocks", "Shadowsocksr", "Snell", "Socks", "HTTP",
-  "ShadowQuic", "WireGuard", "Mieru", "Trojan", "TLS", "SSH",
+  "ShadowQuic", "WireGuard", "Mieru", "Trojan", "SSH",
 ]
 for (const g of expectedMainGroups) {
   check(groupNames.has(g), `缺少协议分组：${g}`)
   check(groupNames.has(`${g}-自动回退`), `缺少自动回退分组：${g}-自动回退`)
+  check(groupNames.has(`${g}-负载均衡`), `缺少负载均衡分组：${g}-负载均衡`)
 }
 
 // 5. 特殊分组
@@ -105,6 +111,19 @@ check(nodeSelect.proxies[nodeSelect.proxies.length - 1] === "DIRECT", `节点选
 for (const g of expectedMainGroups) {
   check(nodeSelect.proxies.includes(g), `节点选择应包含协议组：${g}`)
 }
+
+// 6.5 协议级负载均衡：每个协议组专属的 load-balance 子组
+for (const g of expectedMainGroups) {
+  const lb = result["proxy-groups"].find(x => x.name === `${g}-负载均衡`)
+  check(!!lb && lb.type === "load-balance", `${g}-负载均衡 类型应为 load-balance`)
+  check(!!lb && lb.strategy === "round-robin", `${g}-负载均衡 策略应为 round-robin`)
+  check(!!lb && lb.hidden === true, `${g}-负载均衡 应为 hidden`)
+}
+const vlessGroup = result["proxy-groups"].find(g => g.name === "VLESS")
+check(vlessGroup.proxies[0] === "VLESS-自动回退", `VLESS 第一项应为 VLESS-自动回退，实际 ${vlessGroup.proxies[0]}`)
+check(vlessGroup.proxies[1] === "VLESS-负载均衡", `VLESS 第二项应为 VLESS-负载均衡，实际 ${vlessGroup.proxies[1]}`)
+const vlessLb = result["proxy-groups"].find(g => g.name === "VLESS-负载均衡")
+check(vlessLb.proxies.includes("Vless1") && vlessLb.proxies.includes("Vless2"), "VLESS-负载均衡 应包含 Vless1/Vless2")
 
 // 7. GLOBAL 完整：包含所有非 GLOBAL 分组
 const globalGroup = result["proxy-groups"].find(g => g.name === "GLOBAL")
@@ -137,7 +156,7 @@ check("dns.doh.pub" in result.hosts, "hosts 应含 dns.doh.pub")
 
 // 输出摘要
 console.log(`✅ 节点数：${actualCount}（${keepNodes.length} 保留 + ${dropNodes.length} 丢弃）`)
-console.log(`✅ 协议分组数：${expectedMainGroups.length}`)
+console.log(`✅ 协议分组数：${expectedMainGroups.length}（另含 -自动回退 / -负载均衡 隐藏子组各 ${expectedMainGroups.length} 个）`)
 console.log(`✅ GLOBAL 包含：${globalGroup.proxies.length} 个非 GLOBAL 分组`)
 
 if (failures === 0) {

@@ -1,4 +1,4 @@
-// v4.41 — 清理 Mihomo 内核不识别的别名 hy2/shadowsocks/sockss（保留 socks5，内核实测接受）
+// v4.43 — socks 改写为 socks5 透传；移除内核不识别的 TLS 分组（v1.19.33 稳定版与 alpha 实测）
 function main(config) {
   // 参数校验
   if (!config || typeof config !== "object") {
@@ -34,7 +34,6 @@ function main(config) {
     wireguard: [],
     mieru: [],
     trojan: [],
-    tls: [],
     ssh: [],
   }
 
@@ -86,6 +85,10 @@ function main(config) {
         break
       case "socks":
       case "socks5":
+        // 内核只认 socks5（v1.19.33 实测拒绝 socks），改写透传避免整份配置被拒
+        if (type === "socks") {
+          proxy.type = "socks5"
+        }
         protocolBins.socks.push(proxy.name)
         matchedProxies.push(proxy)
         break
@@ -107,10 +110,6 @@ function main(config) {
         break
       case "trojan":
         protocolBins.trojan.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "tls":
-        protocolBins.tls.push(proxy.name)
         matchedProxies.push(proxy)
         break
       case "ssh":
@@ -153,9 +152,21 @@ function main(config) {
     hidden: true,
   }
 
+  // 负载均衡基础配置（load-balance, hidden）— 全局与协议级负载均衡共用
+  const loadBalanceBaseOption = {
+    type: "load-balance",
+    url: "https://www.gstatic.com/generate_204",
+    interval: 300,
+    timeout: 3000,
+    lazy: false,
+    strategy: "round-robin",
+    hidden: true,
+  }
+
   // ===== 构建协议分组 =====
   function createProtocolGroup(name, icon, proxies) {
     const fallbackName = `${name}-自动回退`
+    const lbName = `${name}-负载均衡`
     return [
       {
         name: fallbackName,
@@ -164,10 +175,16 @@ function main(config) {
         proxies,
       },
       {
+        name: lbName,
+        ...loadBalanceBaseOption,
+        icon: `${CDN_QURE}Auto.png`,
+        proxies,
+      },
+      {
         name,
         icon,
         type: "select",
-        proxies: [fallbackName, ...proxies],
+        proxies: [fallbackName, lbName, ...proxies],
       },
     ]
   }
@@ -191,7 +208,6 @@ function main(config) {
     ["wireguard",    "WireGuard",    `${CDN_ICONS}wireguard.svg`],
     ["mieru",        "Mieru",        `${CDN_ICONS}mieru.svg`],
     ["trojan",       "Trojan",       `${CDN_ICONS}trojan.svg`],
-    ["tls",          "TLS",          `${CDN_QURE}Proxy.png`],
     ["ssh",          "SSH",          `${CDN_QURE}Proxy.png`],
   ]
 
@@ -210,13 +226,7 @@ function main(config) {
   if (mainGroupNames.length > 0) {
     proxyGroups.push({
       name: "负载均衡",
-      type: "load-balance",
-      url: "https://www.gstatic.com/generate_204",
-      interval: 300,
-      timeout: 3000,
-      lazy: false,
-      strategy: "round-robin",
-      hidden: true,
+      ...loadBalanceBaseOption,
       icon: `${CDN_QURE}Auto.png`,
       proxies: [...mainGroupNames],
     })
