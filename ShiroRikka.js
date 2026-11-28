@@ -1,4 +1,4 @@
-// v4.43 — socks 改写为 socks5 透传；移除内核不识别的 TLS 分组（v1.19.33 稳定版与 alpha 实测）
+// v4.44 — 移除协议分组：节点不再按协议区分，节点选择直接包含全部节点；保留内核兼容性过滤（白名单 + socks 改写）
 function main(config) {
   // 参数校验
   if (!config || typeof config !== "object") {
@@ -9,118 +9,33 @@ function main(config) {
   const validProxies = allProxies.filter(p => p && typeof p.name === "string")
 
   const CDN = "https://cdn.jsdelivr.net/gh/"
-  const CDN_FLAGS = `${CDN}lipis/flag-icons@main/flags/4x3/`
   const CDN_QURE = `${CDN}Koolson/Qure@master/IconSet/Color/`
-  const CDN_VERGE = `${CDN}clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/`
-  const CDN_STASH = `${CDN}shindgewongxj/WHATSINStash@master/icon/`
-  const CDN_ICONS = `${CDN}ShiroRikka/MyClash@main/icons/`
 
-  // ===== 按协议类型分类节点 =====
-  // 覆盖 MetaCubeX/mihomo 文档收录的代理类型，避免主流订阅（vmess/ss/ssr）整段丢失
-  const protocolBins = {
-    hysteria2: [],
-    hysteria: [],
-    tuic: [],
-    masque: [],
-    anytls: [],
-    vless: [],
-    vmess: [],
-    ss: [],
-    ssr: [],
-    snell: [],
-    socks: [],
-    http: [],
-    shadowquic: [],
-    wireguard: [],
-    mieru: [],
-    trojan: [],
-    ssh: [],
-  }
+  // ===== 节点过滤（内核兼容性，非分组用途） =====
+  // 白名单 = Mihomo 内核实际识别的 type（v1.19.33 实测）。
+  // 白名单外的 type（naive / tls / hy2 / shadowsocks / easytier / tailscale 等）
+  // 会让内核报 unsupport proxy type，拒绝整份配置，因此直接丢弃。
+  const SUPPORTED_TYPES = new Set([
+    "hysteria2", "hysteria", "tuic", "masque", "anytls", "vless", "vmess",
+    "ss", "ssr", "snell", "socks5", "http", "shadowquic", "wireguard",
+    "mieru", "trojan", "ssh",
+  ])
 
-  // 收集被归类的节点对象，未归类的杂鱼直接丢弃
   const matchedProxies = []
-
   for (const proxy of validProxies) {
-    const type = (proxy.type || "").toLowerCase()
-    switch (type) {
-      case "hysteria2":
-        protocolBins.hysteria2.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "hysteria":
-        protocolBins.hysteria.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "tuic":
-        protocolBins.tuic.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "masque":
-        protocolBins.masque.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "anytls":
-        protocolBins.anytls.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "vless":
-        protocolBins.vless.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "vmess":
-        protocolBins.vmess.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "ss":
-        protocolBins.ss.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "ssr":
-        protocolBins.ssr.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "snell":
-        protocolBins.snell.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "socks":
-      case "socks5":
-        // 内核只认 socks5（v1.19.33 实测拒绝 socks），改写透传避免整份配置被拒
-        if (type === "socks") {
-          proxy.type = "socks5"
-        }
-        protocolBins.socks.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "http":
-        protocolBins.http.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "shadowquic":
-        protocolBins.shadowquic.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "wireguard":
-        protocolBins.wireguard.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "mieru":
-        protocolBins.mieru.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "trojan":
-        protocolBins.trojan.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      case "ssh":
-        protocolBins.ssh.push(proxy.name)
-        matchedProxies.push(proxy)
-        break
-      // 其他协议类型不归入任何分组，直接丢弃
+    let type = (proxy.type || "").toLowerCase()
+    // 内核只认 socks5（v1.19.33 实测拒绝 socks），改写透传避免整份配置被拒
+    if (type === "socks") {
+      proxy.type = "socks5"
+      type = "socks5"
     }
+    if (SUPPORTED_TYPES.has(type)) {
+      matchedProxies.push(proxy)
+    }
+    // 白名单外的杂鱼不报错，静默丢弃
   }
 
-  // 用归类后的节点列表覆盖原始 proxies，杂鱼全部清除
+  // 用过滤后的节点列表覆盖原始 proxies
   config.proxies = matchedProxies
 
   config["geodata-mode"] = true
@@ -139,109 +54,15 @@ function main(config) {
     asn: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb",
   }
 
-  // ===== 策略组基础配置 =====
-
-  // 自动回退（fallback, hidden）— 按顺序选第一个可用节点，更稳定
-  const fallbackBaseOption = {
-    type: "fallback",
-    url: "https://www.gstatic.com/generate_204",
-    interval: 300,
-    timeout: 3000,
-    lazy: false,
-    "max-failed-times": 3,
-    hidden: true,
-  }
-
-  // 负载均衡基础配置（load-balance, hidden）— 全局与协议级负载均衡共用
-  const loadBalanceBaseOption = {
-    type: "load-balance",
-    url: "https://www.gstatic.com/generate_204",
-    interval: 300,
-    timeout: 3000,
-    lazy: false,
-    strategy: "round-robin",
-    hidden: true,
-  }
-
-  // ===== 构建协议分组 =====
-  function createProtocolGroup(name, icon, proxies) {
-    const fallbackName = `${name}-自动回退`
-    const lbName = `${name}-负载均衡`
-    return [
-      {
-        name: fallbackName,
-        ...fallbackBaseOption,
-        icon: `${CDN_QURE}Auto.png`,
-        proxies,
-      },
-      {
-        name: lbName,
-        ...loadBalanceBaseOption,
-        icon: `${CDN_QURE}Auto.png`,
-        proxies,
-      },
-      {
-        name,
-        icon,
-        type: "select",
-        proxies: [fallbackName, lbName, ...proxies],
-      },
-    ]
-  }
-
-  // 协议分组清单：binKey → [显示名, 图标]
-  // 图标优先用仓库自带的 CDN_ICONS，未收录的协议回退到 Qure/Color/Proxy.png
-  const PROTOCOLS = [
-    ["hysteria2",    "Hysteria2",    `${CDN_ICONS}hysteria2.svg`],
-    ["hysteria",     "Hysteria",     `${CDN_QURE}Proxy.png`],
-    ["tuic",         "TUIC",         `${CDN_ICONS}tuic.svg`],
-    ["masque",       "Masque",       `${CDN_ICONS}masque.svg`],
-    ["anytls",       "AnyTLS",       `${CDN_ICONS}anytls.svg`],
-    ["vless",        "VLESS",        `${CDN_ICONS}vless.svg`],
-    ["vmess",        "VMess",        `${CDN_QURE}Proxy.png`],
-    ["ss",           "Shadowsocks",  `${CDN_QURE}Proxy.png`],
-    ["ssr",          "Shadowsocksr", `${CDN_QURE}Proxy.png`],
-    ["snell",        "Snell",        `${CDN_QURE}Proxy.png`],
-    ["socks",        "Socks",        `${CDN_QURE}Proxy.png`],
-    ["http",         "HTTP",         `${CDN_QURE}Proxy.png`],
-    ["shadowquic",   "ShadowQuic",   `${CDN_QURE}Proxy.png`],
-    ["wireguard",    "WireGuard",    `${CDN_ICONS}wireguard.svg`],
-    ["mieru",        "Mieru",        `${CDN_ICONS}mieru.svg`],
-    ["trojan",       "Trojan",       `${CDN_ICONS}trojan.svg`],
-    ["ssh",          "SSH",          `${CDN_QURE}Proxy.png`],
-  ]
-
+  // ===== 策略组 =====
   const proxyGroups = []
-  const mainGroupNames = []
 
-  for (const [binKey, groupName, icon] of PROTOCOLS) {
-    const nodes = protocolBins[binKey]
-    if (nodes.length > 0) {
-      proxyGroups.push(...createProtocolGroup(groupName, icon, nodes))
-      mainGroupNames.push(groupName)
-    }
-  }
-
-  // 负载均衡（load-balance, hidden）— 在协议组间均衡分配流量
-  if (mainGroupNames.length > 0) {
-    proxyGroups.push({
-      name: "负载均衡",
-      ...loadBalanceBaseOption,
-      icon: `${CDN_QURE}Auto.png`,
-      proxies: [...mainGroupNames],
-    })
-  }
-
-  // 节点选择
+  // 节点选择 — 不按协议区分，直接列出全部节点
   proxyGroups.push({
     name: "节点选择",
     icon: `${CDN_QURE}Proxy.png`,
     type: "select",
-    proxies: [
-      ...(mainGroupNames.length > 0 ? ["负载均衡"] : []),
-      ...mainGroupNames,
-      "DIRECT",
-    ],
+    proxies: [...matchedProxies.map(p => p.name), "DIRECT"],
   })
 
   // 漏网之鱼
@@ -251,20 +72,13 @@ function main(config) {
     type: "select",
     proxies: ["节点选择", "DIRECT"],
   })
-  // GLOBAL — 按文档建议书写完整：包含所有非 GLOBAL 分组（含 -自动回退 子组与负载均衡）
+  // GLOBAL — 按文档建议书写完整：包含所有非 GLOBAL 分组
   proxyGroups.push({
     name: "GLOBAL",
     icon: `${CDN_QURE}Global.png`,
     type: "select",
     proxies: proxyGroups.map(g => g.name),
   })
-
-  // 将「节点选择」移到最前面
-  const ngIdx = proxyGroups.findIndex(g => g.name === "节点选择")
-  if (ngIdx > 0) {
-    const [nodeSelect] = proxyGroups.splice(ngIdx, 1)
-    proxyGroups.unshift(nodeSelect)
-  }
 
   config["proxy-groups"] = proxyGroups
 

@@ -1,7 +1,7 @@
-# Mihomo (Clash Meta) 代理组生成脚本
+# Mihomo (Clash Meta) 覆写脚本
 
-按代理协议类型自动分类，生成协议级 select 分组（含自动回退 + 专属负载均衡）。
-**当前版本：v4.43**
+不按协议分组：所有节点直接平铺进 `节点选择`，另保留 `漏网之鱼` 与自定义 `GLOBAL`。
+**当前版本：v4.44**
 
 ---
 
@@ -30,112 +30,34 @@ script:
 ```
 GLOBAL (select)  ← 包含所有非 GLOBAL 分组（按文档建议书写完整）
 │
-├─ 节点选择 (select)                  ← 主入口，含 DIRECT
-│   ├─ 负载均衡 (load-balance, hidden)     ← 全局负载均衡（协议组间 round-robin）
-│   ├─ Hysteria2 (select)         ← 默认=自动回退
-│   ├─ Hysteria (select)
-│   ├─ TUIC (select)              ← 同上
-│   ├─ Masque (select)            ← 同上
-│   ├─ AnyTLS (select)            ← 同上
-│   ├─ VLESS (select)             ← 同上
-│   ├─ VMess (select)
-│   ├─ Shadowsocks (select)
-│   ├─ Shadowsocksr (select)
-│   ├─ Snell (select)
-│   ├─ Socks (select)
-│   ├─ HTTP (select)
-│   ├─ ShadowQuic (select)
-│   ├─ WireGuard (select)         ← 同上
-│   ├─ Mieru (select)             ← 同上
-│   ├─ Trojan (select)            ← 同上
-│   ├─ SSH (select)
-│   ├─ Hysteria2 (select)             ← 手动选协议组
-│   │   ├─ Hysteria2-自动回退 (fallback, hidden)
-│   │   ├─ Hysteria2-负载均衡 (load-balance, hidden)
-│   │   └─ [该协议所有节点]
-│   ├─ …其他协议组同构…
-│   └─ DIRECT
+├─ 节点选择 (select)   ← 主入口，平铺全部节点 + DIRECT
 │
-└─ 漏网之鱼 (select)                  → 节点选择 / DIRECT
+└─ 漏网之鱼 (select)   → 节点选择 / DIRECT
 ```
 
 ### 分组说明
 
 | 分组 | 类型 | 说明 |
 |------|------|------|
-| **节点选择** | `select` | 主入口，包含负载均衡 + 各协议组 + DIRECT |
-| **负载均衡** | `load-balance` (hidden) | 在协议组间 round-robin 轮询分发流量 |
-| **Hysteria2 / Hysteria / TUIC / Masque / AnyTLS / VLESS / VMess / Shadowsocks / Shadowsocksr / Snell / Socks / HTTP / ShadowQuic / WireGuard / Mieru / Trojan / SSH** | `select` | 单协议组，默认=自动回退，含自动回退 + 负载均衡 + 所有节点 |
-| **{name}-自动回退** | `fallback` (hidden) | 按顺序选第一个可用节点，稳定优先（默认策略） |
-| **{name}-负载均衡** | `load-balance` (hidden) | 协议内节点间 round-robin 轮询分发流量 |
-| **漏网之鱼** | `select` | 默认走节点选择，可手动切直连 |
-| **GLOBAL** | `select` | 顶层主控，包含所有非 GLOBAL 分组（按文档 `built-in.md` 建议书写完整） |
+| **节点选择** | `select` | 主入口，直接包含全部节点（不按协议区分）+ DIRECT |
+| **漏网之鱼** | `select` | 兜底入口，默认走节点选择，可手动切直连 |
+| **GLOBAL** | `select` | 内置组的显式自定义，包含所有非 GLOBAL 分组（按官方文档 `built-in.md` 建议书写完整） |
 
-### 自动策略参数
-
-每个协议组生成两个隐藏策略组：自动回退（fallback，默认选中）与专属负载均衡（load-balance）：
-
-**自动回退 (fallback, hidden) — 协议组内默认策略：**
-```yaml
-type: fallback
-url: https://www.gstatic.com/generate_204
-interval: 300
-timeout: 3000
-lazy: false
-max-failed-times: 3
-hidden: true
-```
-
-**负载均衡 (load-balance, hidden) — 全局（协议组间）与协议级（协议内节点）共用参数：**
-```yaml
-type: load-balance
-url: https://www.gstatic.com/generate_204
-interval: 300
-timeout: 3000
-lazy: false
-strategy: round-robin
-hidden: true
-```
-
-支持的其他负载均衡策略：
-- `consistent-hashing` — 相同目标地址始终分配到同一协议组
-- `sticky-sessions` — 相同来源地址+目标地址分配到同一协议组，缓存 10 分钟
+> **为什么显式写出 GLOBAL**：GLOBAL 是 mihomo 内置策略组（默认填充所有代理组和代理节点，见官方文档 [预置代理组](https://wiki.metacubex.one/config/proxy-groups/built-in/)）。显式自定义可固定其在面板中的展示与排序。
 
 ---
 
-## 分类规则
+## 节点过滤（内核兼容性白名单）
 
-脚本读取每个代理节点的 `type` 字段（大小写不敏感），自动归类：
+脚本不再按协议分组，但仍按 **Mihomo 内核实际识别的 `type` 白名单**过滤节点（v1.19.33 实测）。白名单外的类型会让内核报 `unsupport proxy type`、拒绝整份配置，因此直接静默丢弃：
 
-| 代理类型 `proxy.type` | 归入分组 |
-|----------------------|---------|
-| `hysteria2` | Hysteria2 |
-| `hysteria` | Hysteria |
-| `tuic` | TUIC |
-| `masque` | Masque |
-| `anytls` | AnyTLS |
-| `vless` | VLESS |
-| `vmess` | VMess |
-| `ss` | Shadowsocks |
-| `ssr` | Shadowsocksr |
-| `snell` | Snell |
-| `socks`（改写为 `socks5`）/ `socks5` | Socks |
-| `http` | HTTP |
-| `shadowquic` | ShadowQuic |
-| `wireguard` | WireGuard |
-| `mieru` | Mieru |
-| `trojan` | Trojan |
-| `ssh` | SSH |
-| 其余（easytier / tailscale / openvpn / sudoku / trusttunnel / zerotier / direct / dns / tls 等） | 不归入任何分组，静默丢弃 |
+| 保留的 `proxy.type` | 说明 |
+|---------------------|------|
+| `hysteria2` / `hysteria` / `tuic` / `masque` / `anytls` / `vless` / `vmess` / `ss` / `ssr` / `snell` / `socks5` / `http` / `shadowquic` / `wireguard` / `mieru` / `trojan` / `ssh` | 内核识别，原样透传 |
+| `socks` | 改写为 `socks5` 后透传（内核只认 `socks5`） |
+| 其余（`naive` / `naiveproxy` / `tls` / `hy2` / `shadowsocks` / `sockss` / `easytier` / `tailscale` / `openvpn` / `sudoku` / `trusttunnel` / `zerotier` / `direct` / `dns` 等） | 静默丢弃 |
 
-> 不需要在节点名中添加特殊标记，脚本直接从 `proxy.type` 识别协议类型。
-
-> ⚠️ **别名处理：** `socks` 节点输出时改写为 `socks5`（内核只认 `socks5`）；`hy2`、`shadowsocks`、`sockss` 等内核不识别的别名已清理，避免订阅导入后整份配置被内核拒绝。
-> **NaïveProxy**（v4.40）与 **TLS**（v4.43，内核报 `unsupport proxy type: tls`）已整类移除，保留只会让内核拒绝整份配置。
-
-### 空分组容错
-
-如果某个协议没有节点，该协议组及其隐藏策略组（`{name}-自动回退`、`{name}-负载均衡`）不会创建，`节点选择` 的选项列表也会自动调整。
+> ⚠️ **NaïveProxy**（v4.40，内核不支持）与 **TLS**（v4.43，内核报 `unsupport proxy type: tls`）已整类移除，保留只会让内核拒绝整份配置。新增别名前先用 `mihomo -t` 验证（见 AGENTS.md）。
 
 ---
 
@@ -255,7 +177,7 @@ hosts:
 
 ```bash
 npm install
-npm test    # 运行回归测试（内存加载 ShiroRikka.js，26 个协议用例 + 分组结构验证）
+npm test    # 运行回归测试（内存加载 ShiroRikka.js，节点过滤用例 + 分组结构验证）
 ```
 
 准备测试配置 `Proxies.yaml`（需含 `proxies` 数组，每个节点需 `type` 和 `name` 字段）：
@@ -288,7 +210,7 @@ node -e "
 
 ```
 MyClash/
-├── ShiroRikka.js    # 主脚本 (v4.43) — GEOSITE/GEOIP 内置规则 + MetaCubeX meta-rules-dat 数据源
+├── ShiroRikka.js    # 主脚本 (v4.44) — 无协议分组 + 内核兼容性白名单 + GEOSITE/GEOIP 内置规则
 ├── README.md        # 本文档
 ├── AGENTS.md        # 开发规范与注意事项
 └── package.json     # 项目依赖

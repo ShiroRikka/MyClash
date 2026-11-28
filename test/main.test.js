@@ -8,7 +8,7 @@ const src = fs.readFileSync(path.join(__dirname, "..", "ShiroRikka.js"), "utf8")
 const { main } = eval(src + '\nmodule.exports = { main }')
 
 // ===== 测试用例 =====
-// 应保留的节点（覆盖脚本支持的全部协议 + 别名）
+// 应保留的节点（覆盖内核白名单内的全部协议 + 别名）
 const keepNodes = [
   { type: "vless", name: "Vless1", server: "a.com", port: 443, uuid: "x", encryption: "none" },
   { type: "vless", name: "Vless2", server: "b.com", port: 443, uuid: "x", encryption: "none" },
@@ -31,7 +31,7 @@ const keepNodes = [
   { type: "ssh", name: "Ssh1", server: "z.com", port: 22, username: "u", password: "p" },
 ]
 
-// 不应保留的节点（内核不支持的 NaïveProxy + 内核不识别的别名 + 文档收录但脚本未归类的类型）
+// 不应保留的节点（内核不支持的 NaïveProxy + 内核不识别的别名 + 文档收录但白名单外的类型）
 const dropNodes = [
   // Mihomo 内核不支持的协议
   { type: "naive", name: "NaiveAlias1", server: "o.com", port: 443, password: "p", sni: "o.com" },
@@ -43,7 +43,7 @@ const dropNodes = [
   { type: "sockss", name: "SockssAlias", server: "v.com", port: 1080 },
   // 内核不识别的 type（v1.19.33 实测 unsupport proxy type: tls），v4.43 起整类丢弃
   { type: "tls", name: "Tls1", server: "y.com", port: 443, sni: "y.com" },
-  // 文档收录但脚本未归类的类型
+  // 文档收录但白名单外的类型
   { type: "easytier", name: "EasyTier1", server: "et.com", port: 2443, "peer-id": "x" },
   { type: "tailscale", name: "Tailscale1", server: "ts.com", port: 41641, key: "x" },
   { type: "openvpn", name: "OpenVpn1", server: "ovp.com", port: 1194, config: "xxx" },
@@ -85,47 +85,33 @@ for (const n of dropNodes) {
 const socksOut = result.proxies.find(p => p.name === "Socks1")
 check(!!socksOut && socksOut.type === "socks5", `Socks1 的 type 应改写为 socks5，实际 ${socksOut && socksOut.type}`)
 
-// 4. proxy-groups：所有协议都应有对应分组
+// 4. proxy-groups：不按协议区分，只有固定三个组
 const groupNames = new Set(result["proxy-groups"].map(g => g.name))
-const expectedMainGroups = [
-  "Hysteria2", "Hysteria", "TUIC", "Masque", "AnyTLS", "VLESS",
-  "VMess", "Shadowsocks", "Shadowsocksr", "Snell", "Socks", "HTTP",
-  "ShadowQuic", "WireGuard", "Mieru", "Trojan", "SSH",
-]
-for (const g of expectedMainGroups) {
-  check(groupNames.has(g), `缺少协议分组：${g}`)
-  check(groupNames.has(`${g}-自动回退`), `缺少自动回退分组：${g}-自动回退`)
-  check(groupNames.has(`${g}-负载均衡`), `缺少负载均衡分组：${g}-负载均衡`)
+const expectedGroups = ["节点选择", "漏网之鱼", "GLOBAL"]
+check(result["proxy-groups"].length === expectedGroups.length, `策略组数：预期 ${expectedGroups.length}，实际 ${result["proxy-groups"].length}`)
+for (const g of expectedGroups) {
+  check(groupNames.has(g), `缺少策略组：${g}`)
+}
+// 协议分组应彻底消失
+for (const stale of ["VLESS", "VMess", "Hysteria2", "负载均衡", "自动选择", "VLESS-自动回退", "VLESS-负载均衡"]) {
+  check(!groupNames.has(stale), `协议分组残留：${stale}`)
 }
 
-// 5. 特殊分组
-check(groupNames.has("负载均衡"), "缺少负载均衡分组")
-check(groupNames.has("节点选择"), "缺少节点选择分组")
-check(groupNames.has("漏网之鱼"), "缺少漏网之鱼分组")
-check(groupNames.has("GLOBAL"), "缺少 GLOBAL 分组")
-
-// 6. 节点选择顺序
+// 5. 节点选择直接平铺全部节点（不按协议区分）
 const nodeSelect = result["proxy-groups"].find(g => g.name === "节点选择")
-check(nodeSelect.proxies[0] === "负载均衡", `节点选择第一项应为负载均衡，实际 ${nodeSelect.proxies[0]}`)
+check(nodeSelect.type === "select", `节点选择类型应为 select，实际 ${nodeSelect.type}`)
+for (const n of keepNodes) {
+  check(nodeSelect.proxies.includes(n.name), `节点选择应包含节点：${n.name}`)
+}
 check(nodeSelect.proxies[nodeSelect.proxies.length - 1] === "DIRECT", `节点选择最后一项应为 DIRECT，实际 ${nodeSelect.proxies[nodeSelect.proxies.length - 1]}`)
-for (const g of expectedMainGroups) {
-  check(nodeSelect.proxies.includes(g), `节点选择应包含协议组：${g}`)
-}
+check(nodeSelect.proxies.length === keepNodes.length + 1, `节点选择项数：预期 ${keepNodes.length + 1}（节点 + DIRECT），实际 ${nodeSelect.proxies.length}`)
 
-// 6.5 协议级负载均衡：每个协议组专属的 load-balance 子组
-for (const g of expectedMainGroups) {
-  const lb = result["proxy-groups"].find(x => x.name === `${g}-负载均衡`)
-  check(!!lb && lb.type === "load-balance", `${g}-负载均衡 类型应为 load-balance`)
-  check(!!lb && lb.strategy === "round-robin", `${g}-负载均衡 策略应为 round-robin`)
-  check(!!lb && lb.hidden === true, `${g}-负载均衡 应为 hidden`)
-}
-const vlessGroup = result["proxy-groups"].find(g => g.name === "VLESS")
-check(vlessGroup.proxies[0] === "VLESS-自动回退", `VLESS 第一项应为 VLESS-自动回退，实际 ${vlessGroup.proxies[0]}`)
-check(vlessGroup.proxies[1] === "VLESS-负载均衡", `VLESS 第二项应为 VLESS-负载均衡，实际 ${vlessGroup.proxies[1]}`)
-const vlessLb = result["proxy-groups"].find(g => g.name === "VLESS-负载均衡")
-check(vlessLb.proxies.includes("Vless1") && vlessLb.proxies.includes("Vless2"), "VLESS-负载均衡 应包含 Vless1/Vless2")
+// 6. 漏网之鱼只引用节点选择和 DIRECT
+const finalGroup = result["proxy-groups"].find(g => g.name === "漏网之鱼")
+check(finalGroup.type === "select", `漏网之鱼类型应为 select，实际 ${finalGroup.type}`)
+check(finalGroup.proxies.includes("节点选择") && finalGroup.proxies.includes("DIRECT"), "漏网之鱼应包含 节点选择 / DIRECT")
 
-// 7. GLOBAL 完整：包含所有非 GLOBAL 分组
+// 7. GLOBAL 按官方文档建议自定义：包含所有非 GLOBAL 分组
 const globalGroup = result["proxy-groups"].find(g => g.name === "GLOBAL")
 const nonGlobalNames = result["proxy-groups"].filter(g => g.name !== "GLOBAL").map(g => g.name)
 check(globalGroup.proxies.length === nonGlobalNames.length, `GLOBAL proxies 数应为 ${nonGlobalNames.length}，实际 ${globalGroup.proxies.length}`)
@@ -134,29 +120,37 @@ for (const n of nonGlobalNames) {
 }
 check(!globalGroup.proxies.includes("GLOBAL"), "GLOBAL 不应包含自己")
 
-// 8. GEOIP 大写统一
+// 8. 规则不再引用已删除的分组，兜底指向漏网之鱼
+check(result["rules"].includes("MATCH,漏网之鱼"), "兜底规则应为 MATCH,漏网之鱼")
+for (const rule of result["rules"]) {
+  const target = rule.split(",").pop()
+  check(groupNames.has(target) || ["DIRECT", "REJECT", "REJECT-DROP", "PASS"].includes(target) || target === "no-resolve", `规则引用了不存在的策略：${rule}`)
+}
+
+// 9. GEOIP 大写统一
 check(result["rules"].includes("GEOSITE,CN,DIRECT"), "应有 GEOSITE,CN,DIRECT（大写 CN）")
 check(result["rules"].includes("GEOIP,CN,DIRECT,no-resolve"), "应有 GEOIP,CN,DIRECT,no-resolve（大写 CN）")
 check(!result["rules"].includes("GEOSITE,cn,DIRECT"), "不应有小写 cn 的 GEOSITE 规则")
 check(!result["rules"].includes("GEOIP,cn,DIRECT,no-resolve"), "不应有小写 cn 的 GEOIP 规则")
 
-// 9. geox-url 官方源
+// 10. geox-url 官方源
 check(result["geox-url"].geoip.includes("github.com/MetaCubeX/meta-rules-dat"), `geoip 应用官方源，实际 ${result["geox-url"].geoip}`)
 check(result["geox-url"].asn.includes("github.com/MetaCubeX/meta-rules-dat"), `asn 应用官方源，实际 ${result["geox-url"].asn}`)
 check(!result["geox-url"].geoip.includes("testingcf"), "不应再用 testingcf.jsdelivr.net")
 check(!result["geox-url"].asn.includes("xishang0128"), "不应再用个人 fork xishang0128")
 
-// 10. dns.doh.pub
+// 11. dns.doh.pub
 check(result.dns.nameserver.includes("https://dns.doh.pub/dns-query"), "nameserver 应包含 dns.doh.pub")
 check(result.dns["proxy-server-nameserver"].includes("https://dns.doh.pub/dns-query#DIRECT"), "proxy-server-nameserver 应包含 dns.doh.pub")
 check(result.dns["direct-nameserver"].includes("https://dns.doh.pub/dns-query#DIRECT"), "direct-nameserver 应包含 dns.doh.pub")
 
-// 11. hosts 含 dns.doh.pub
+// 12. hosts 含 dns.doh.pub
 check("dns.doh.pub" in result.hosts, "hosts 应含 dns.doh.pub")
 
 // 输出摘要
 console.log(`✅ 节点数：${actualCount}（${keepNodes.length} 保留 + ${dropNodes.length} 丢弃）`)
-console.log(`✅ 协议分组数：${expectedMainGroups.length}（另含 -自动回退 / -负载均衡 隐藏子组各 ${expectedMainGroups.length} 个）`)
+console.log(`✅ 策略组：${expectedGroups.join(" / ")}（无协议分组）`)
+console.log(`✅ 节点选择平铺节点数：${nodeSelect.proxies.length - 1} + DIRECT`)
 console.log(`✅ GLOBAL 包含：${globalGroup.proxies.length} 个非 GLOBAL 分组`)
 
 if (failures === 0) {
