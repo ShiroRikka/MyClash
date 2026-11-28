@@ -1,7 +1,7 @@
 # Mihomo (Clash Meta) 覆写脚本
 
-不按协议分组：所有节点直接平铺进 `节点选择`，另保留 `漏网之鱼` 与自定义 `GLOBAL`。
-**当前版本：v4.44**
+零自定义策略组：只做节点内核兼容性过滤 + DNS/规则/嗅探配置，`proxy-groups` 置空，由内核自动生成内置 **GLOBAL**（默认填充全部节点），rules/DNS 直接引用 GLOBAL。
+**当前版本：v4.45**
 
 ---
 
@@ -28,22 +28,18 @@ script:
 ## 分组架构
 
 ```
-GLOBAL (select)  ← 包含所有非 GLOBAL 分组（按文档建议书写完整）
+GLOBAL (内置, select)  ← 内核自动生成，填充全部节点（脚本将 proxy-groups 置空）
 │
-├─ 节点选择 (select)   ← 主入口，平铺全部节点 + DIRECT
-│
-└─ 漏网之鱼 (select)   → 节点选择 / DIRECT
+└─ rules / DNS 回源全部直接引用 GLOBAL
 ```
 
 ### 分组说明
 
 | 分组 | 类型 | 说明 |
 |------|------|------|
-| **节点选择** | `select` | 主入口，直接包含全部节点（不按协议区分）+ DIRECT |
-| **漏网之鱼** | `select` | 兜底入口，默认走节点选择，可手动切直连 |
-| **GLOBAL** | `select` | 内置组的显式自定义，包含所有非 GLOBAL 分组（按官方文档 `built-in.md` 建议书写完整） |
+| **GLOBAL** | 内置 `select` | mihomo 预置策略组（见官方文档 [built-in.md](https://wiki.metacubex.one/config/proxy-groups/built-in/)），默认填充所有代理组和代理节点；本脚本置空 `proxy-groups`，故其内容即全部节点 |
 
-> **为什么显式写出 GLOBAL**：GLOBAL 是 mihomo 内置策略组（默认填充所有代理组和代理节点，见官方文档 [预置代理组](https://wiki.metacubex.one/config/proxy-groups/built-in/)）。显式自定义可固定其在面板中的展示与排序。
+> **为什么能只用 GLOBAL**：v1.19.33 实测 `MATCH,GLOBAL` 是合法规则目标、DNS `#GLOBAL` 回源标签合法、自定义组引用 GLOBAL 反而报 `'GLOBAL' not found`——所以"只留 GLOBAL"可行，而任何自定义组都需要额外的分组做成员载体。代价是兜底流量（MATCH）始终跟随 GLOBAL 所选节点，无法在面板一键切直连（国内流量已由 CN 规则直连，影响很小）。
 
 ---
 
@@ -76,15 +72,15 @@ GEOSITE,private,DIRECT
 GEOSITE,CN,DIRECT
 
 # 国外域名走代理（含 GFW、Google、Telegram 等）
-GEOSITE,geolocation-!cn,节点选择
+GEOSITE,geolocation-!cn,GLOBAL
 
 # IP 规则
 GEOIP,private,DIRECT,no-resolve
 GEOIP,CN,DIRECT,no-resolve
-GEOIP,telegram,节点选择,no-resolve
+GEOIP,telegram,GLOBAL,no-resolve
 
-# 兜底 → 漏网之鱼（用户可在面板切换走代理或直连）
-MATCH,漏网之鱼
+# 兜底 → GLOBAL（跟随面板中 GLOBAL 所选节点）
+MATCH,GLOBAL
 ```
 
 ### 规则说明
@@ -134,13 +130,13 @@ dns:
   # GFW 域名 DNS（通过代理防污染）
   nameserver-policy:
     "geosite:gfw":
-      - https://dns.cloudflare.com/dns-query#节点选择
-      - https://dns.google/dns-query#节点选择
+      - https://dns.cloudflare.com/dns-query#GLOBAL
+      - https://dns.google/dns-query#GLOBAL
 
   # 非国内域名 DNS（通过代理防污染）
   fallback:
-    - https://dns.cloudflare.com/dns-query#节点选择
-    - https://dns.google/dns-query#节点选择
+    - https://dns.cloudflare.com/dns-query#GLOBAL
+    - https://dns.google/dns-query#GLOBAL
 
   fallback-filter:
     geoip: true
@@ -177,7 +173,7 @@ hosts:
 
 ```bash
 npm install
-npm test    # 运行回归测试（内存加载 ShiroRikka.js，节点过滤用例 + 分组结构验证）
+npm test    # 运行回归测试（内存加载 ShiroRikka.js，节点过滤用例 + GLOBAL 引用验证）
 ```
 
 准备测试配置 `Proxies.yaml`（需含 `proxies` 数组，每个节点需 `type` 和 `name` 字段）：
@@ -210,7 +206,7 @@ node -e "
 
 ```
 MyClash/
-├── ShiroRikka.js    # 主脚本 (v4.44) — 无协议分组 + 内核兼容性白名单 + GEOSITE/GEOIP 内置规则
+├── ShiroRikka.js    # 主脚本 (v4.45) — 零自定义策略组 + 内核兼容性白名单 + GEOSITE/GEOIP 内置规则
 ├── README.md        # 本文档
 ├── AGENTS.md        # 开发规范与注意事项
 └── package.json     # 项目依赖

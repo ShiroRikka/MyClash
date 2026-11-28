@@ -24,7 +24,7 @@ node -e "const yaml=require('js-yaml'),fs=require('fs'); const c=yaml.load(fs.re
 
 ## 架构要点（代码中不易直接看出）
 
-- **无协议分组**：v4.44 起不按协议分组，节点过滤后直接平铺进 `节点选择`（+ DIRECT）。策略组固定三个：节点选择 / 漏网之鱼 / GLOBAL（显式自定义内置组，包含所有非 GLOBAL 分组）。
+- **零自定义策略组**：v4.45 起不按协议分组、也不建 `节点选择`/`漏网之鱼`，`config["proxy-groups"] = []` 清掉订阅自带分组，内核自动生成内置 GLOBAL（填充全部节点），rules/DNS 直接引用 GLOBAL。注意自定义组不能引用 GLOBAL（内核报 `'GLOBAL' not found`），所以走"只留 GLOBAL"路线时不能保留任何自定义组。
 - **节点过滤 = 内核兼容性白名单**：`SUPPORTED_TYPES` 只收内核实际识别的 `type`，白名单外（easytier / tailscale / openvpn / naive / tls 等）从 `config.proxies` 彻底删除。文档收录但白名单外的类型属"有意丢弃"，不算 bug。`type: socks` 改写为 `socks5` 后透传（改写后同步更新局部 `type` 变量再入白名单判断）。
 - **规则使用 GEOSITE/GEOIP 内置**，不需要 `rule-providers` 配置块。
 - **输出始终包含**：DNS（fake-ip + ARC）、Hosts（国内/国外 DNS 固定 IP + B 站 PCDN 屏蔽）、Sniffer（TLS/QUIC/HTTP 嗅探）、规则（白名单模式 8 条）。
@@ -37,6 +37,7 @@ node -e "const yaml=require('js-yaml'),fs=require('fs'); const c=yaml.load(fs.re
 - **不支持的别名**：`hy2`（内核只认 `hysteria2`）、`shadowsocks`（内核只认 `ss`）、`sockss` / `socks`（内核只认 `socks5`）。已在 v4.41 移除。
 - **socks 改写**：内核只认 `socks5`，`type: socks` 实测被拒（v1.19.33 稳定版与 alpha 均报 `unsupport proxy type: socks`）。脚本 v4.43 起将 `type: socks` 节点改写为 `socks5` 透传，避免整份配置被拒。
 - **`tls` 整类移除**：v1.19.33 稳定版与 alpha 均报 `unsupport proxy type: tls`，无等价 type，v4.43 起按 naive 先例整类丢弃。
+- **ss 字段名用 `cipher` 而非 `method`**：v1.19.33 实测 `method: aes-256-gcm` 报 `unset fields: cipher`，旧字段名已不被接受（v4.45 起单测 fixture 改用 `cipher`）。
 - **新增别名前必须先验证**：用 `mihomo -t` 单独测试该 `type` 是否被接受，不要把文档没写的别名都塞进白名单。
 
 ## 内核验证方法

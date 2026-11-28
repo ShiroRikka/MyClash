@@ -13,7 +13,7 @@ const keepNodes = [
   { type: "vless", name: "Vless1", server: "a.com", port: 443, uuid: "x", encryption: "none" },
   { type: "vless", name: "Vless2", server: "b.com", port: 443, uuid: "x", encryption: "none" },
   { type: "vmess", name: "Vmess1", server: "c.com", port: 443, uuid: "x", method: "auto", security: "auto" },
-  { type: "ss", name: "Ss1", server: "d.com", port: 443, password: "p", method: "aes-256-gcm" },
+  { type: "ss", name: "Ss1", server: "d.com", port: 443, password: "p", cipher: "aes-256-gcm" },
   { type: "ssr", name: "Ssr1", server: "f.com", port: 443, password: "p", method: "chacha20-ietf", obfs: "plain" },
   { type: "hysteria2", name: "Hy2", server: "g.com", port: 443, password: "p", sni: "g.com", up: 50, down: 50 },
   { type: "hysteria", name: "Hy1", server: "h.com", port: 443, password: "p", sni: "h.com", obfs: "none", up: 50, down: 50 },
@@ -85,46 +85,22 @@ for (const n of dropNodes) {
 const socksOut = result.proxies.find(p => p.name === "Socks1")
 check(!!socksOut && socksOut.type === "socks5", `Socks1 的 type 应改写为 socks5，实际 ${socksOut && socksOut.type}`)
 
-// 4. proxy-groups：不按协议区分，只有固定三个组
-const groupNames = new Set(result["proxy-groups"].map(g => g.name))
-const expectedGroups = ["节点选择", "漏网之鱼", "GLOBAL"]
-check(result["proxy-groups"].length === expectedGroups.length, `策略组数：预期 ${expectedGroups.length}，实际 ${result["proxy-groups"].length}`)
-for (const g of expectedGroups) {
-  check(groupNames.has(g), `缺少策略组：${g}`)
-}
-// 协议分组应彻底消失
-for (const stale of ["VLESS", "VMess", "Hysteria2", "负载均衡", "自动选择", "VLESS-自动回退", "VLESS-负载均衡"]) {
-  check(!groupNames.has(stale), `协议分组残留：${stale}`)
-}
+// 4. proxy-groups：零自定义组（内核自动生成内置 GLOBAL）
+check(Array.isArray(result["proxy-groups"]) && result["proxy-groups"].length === 0, `proxy-groups 应为空数组，实际 ${JSON.stringify(result["proxy-groups"])}`)
 
-// 5. 节点选择直接平铺全部节点（不按协议区分）
-const nodeSelect = result["proxy-groups"].find(g => g.name === "节点选择")
-check(nodeSelect.type === "select", `节点选择类型应为 select，实际 ${nodeSelect.type}`)
-for (const n of keepNodes) {
-  check(nodeSelect.proxies.includes(n.name), `节点选择应包含节点：${n.name}`)
+// 5. 规则与 DNS 全部引用 GLOBAL，不再引用已删除的分组
+for (const stale of ["节点选择", "漏网之鱼", "VLESS", "负载均衡"]) {
+  check(!JSON.stringify(result).includes(stale), `已删除分组残留引用：${stale}`)
 }
-check(nodeSelect.proxies[nodeSelect.proxies.length - 1] === "DIRECT", `节点选择最后一项应为 DIRECT，实际 ${nodeSelect.proxies[nodeSelect.proxies.length - 1]}`)
-check(nodeSelect.proxies.length === keepNodes.length + 1, `节点选择项数：预期 ${keepNodes.length + 1}（节点 + DIRECT），实际 ${nodeSelect.proxies.length}`)
-
-// 6. 漏网之鱼只引用节点选择和 DIRECT
-const finalGroup = result["proxy-groups"].find(g => g.name === "漏网之鱼")
-check(finalGroup.type === "select", `漏网之鱼类型应为 select，实际 ${finalGroup.type}`)
-check(finalGroup.proxies.includes("节点选择") && finalGroup.proxies.includes("DIRECT"), "漏网之鱼应包含 节点选择 / DIRECT")
-
-// 7. GLOBAL 按官方文档建议自定义：包含所有非 GLOBAL 分组
-const globalGroup = result["proxy-groups"].find(g => g.name === "GLOBAL")
-const nonGlobalNames = result["proxy-groups"].filter(g => g.name !== "GLOBAL").map(g => g.name)
-check(globalGroup.proxies.length === nonGlobalNames.length, `GLOBAL proxies 数应为 ${nonGlobalNames.length}，实际 ${globalGroup.proxies.length}`)
-for (const n of nonGlobalNames) {
-  check(globalGroup.proxies.includes(n), `GLOBAL 应包含：${n}`)
-}
-check(!globalGroup.proxies.includes("GLOBAL"), "GLOBAL 不应包含自己")
-
-// 8. 规则不再引用已删除的分组，兜底指向漏网之鱼
-check(result["rules"].includes("MATCH,漏网之鱼"), "兜底规则应为 MATCH,漏网之鱼")
+check(result["rules"].includes("GEOSITE,geolocation-!cn,GLOBAL"), "GEOSITE,geolocation-!cn 应指向 GLOBAL")
+check(result["rules"].includes("GEOIP,telegram,GLOBAL,no-resolve"), "GEOIP,telegram 应指向 GLOBAL")
+check(result["rules"].includes("MATCH,GLOBAL"), "兜底规则应为 MATCH,GLOBAL")
+check(result.dns["nameserver-policy"]["geosite:gfw"].every(u => u.endsWith("#GLOBAL")), "nameserver-policy 应回源 #GLOBAL")
+check(result.dns.fallback.every(u => u.endsWith("#GLOBAL")), "fallback 应回源 #GLOBAL")
 for (const rule of result["rules"]) {
-  const target = rule.split(",").pop()
-  check(groupNames.has(target) || ["DIRECT", "REJECT", "REJECT-DROP", "PASS"].includes(target) || target === "no-resolve", `规则引用了不存在的策略：${rule}`)
+  const parts = rule.split(",")
+  const target = parts[parts.length - 1] === "no-resolve" ? parts[parts.length - 2] : parts[parts.length - 1]
+  check(["GLOBAL", "DIRECT", "REJECT"].includes(target), `规则引用了未知策略：${rule}`)
 }
 
 // 9. GEOIP 大写统一
@@ -149,9 +125,8 @@ check("dns.doh.pub" in result.hosts, "hosts 应含 dns.doh.pub")
 
 // 输出摘要
 console.log(`✅ 节点数：${actualCount}（${keepNodes.length} 保留 + ${dropNodes.length} 丢弃）`)
-console.log(`✅ 策略组：${expectedGroups.join(" / ")}（无协议分组）`)
-console.log(`✅ 节点选择平铺节点数：${nodeSelect.proxies.length - 1} + DIRECT`)
-console.log(`✅ GLOBAL 包含：${globalGroup.proxies.length} 个非 GLOBAL 分组`)
+console.log(`✅ 策略组：零自定义（内核自动生成 GLOBAL）`)
+console.log(`✅ 规则/DNS：全部引用 GLOBAL`)
 
 if (failures === 0) {
   console.log(`\n🎉 全部通过`)

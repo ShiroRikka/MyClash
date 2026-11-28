@@ -1,4 +1,4 @@
-// v4.44 — 移除协议分组：节点不再按协议区分，节点选择直接包含全部节点；保留内核兼容性过滤（白名单 + socks 改写）
+// v4.45 — 仅保留内置 GLOBAL：零自定义策略组，rules/DNS 全部直接引用 GLOBAL
 function main(config) {
   // 参数校验
   if (!config || typeof config !== "object") {
@@ -9,7 +9,6 @@ function main(config) {
   const validProxies = allProxies.filter(p => p && typeof p.name === "string")
 
   const CDN = "https://cdn.jsdelivr.net/gh/"
-  const CDN_QURE = `${CDN}Koolson/Qure@master/IconSet/Color/`
 
   // ===== 节点过滤（内核兼容性，非分组用途） =====
   // 白名单 = Mihomo 内核实际识别的 type（v1.19.33 实测）。
@@ -55,32 +54,9 @@ function main(config) {
   }
 
   // ===== 策略组 =====
-  const proxyGroups = []
-
-  // 节点选择 — 不按协议区分，直接列出全部节点
-  proxyGroups.push({
-    name: "节点选择",
-    icon: `${CDN_QURE}Proxy.png`,
-    type: "select",
-    proxies: [...matchedProxies.map(p => p.name), "DIRECT"],
-  })
-
-  // 漏网之鱼
-  proxyGroups.push({
-    name: "漏网之鱼",
-    icon: `${CDN_QURE}Final.png`,
-    type: "select",
-    proxies: ["节点选择", "DIRECT"],
-  })
-  // GLOBAL — 按文档建议书写完整：包含所有非 GLOBAL 分组
-  proxyGroups.push({
-    name: "GLOBAL",
-    icon: `${CDN_QURE}Global.png`,
-    type: "select",
-    proxies: proxyGroups.map(g => g.name),
-  })
-
-  config["proxy-groups"] = proxyGroups
+  // 零自定义策略组（v4.45）：置空以清除订阅自带的分组，内核自动生成内置 GLOBAL
+  // （默认填充全部节点，rules/DNS 直接引用；v1.19.33 实测 MATCH,GLOBAL 与 #GLOBAL 标签均合法）
+  config["proxy-groups"] = []
 
   // ===== DNS 配置 =====
   config.dns = {
@@ -101,8 +77,8 @@ function main(config) {
     "default-nameserver": ["223.5.5.5", "119.29.29.29"],
     "nameserver-policy": {
       "geosite:gfw": [
-        "https://dns.cloudflare.com/dns-query#节点选择",
-        "https://dns.google/dns-query#节点选择",
+        "https://dns.cloudflare.com/dns-query#GLOBAL",
+        "https://dns.google/dns-query#GLOBAL",
       ],
     },
     nameserver: [
@@ -110,8 +86,8 @@ function main(config) {
       "https://dns.doh.pub/dns-query",
     ],
     fallback: [
-      "https://dns.cloudflare.com/dns-query#节点选择",
-      "https://dns.google/dns-query#节点选择",
+      "https://dns.cloudflare.com/dns-query#GLOBAL",
+      "https://dns.google/dns-query#GLOBAL",
     ],
     "fallback-filter": {
       geoip: true,
@@ -177,13 +153,13 @@ function main(config) {
     // 国内域名直连
     "GEOSITE,CN,DIRECT",
     // 国外域名走代理
-    "GEOSITE,geolocation-!cn,节点选择",
+    "GEOSITE,geolocation-!cn,GLOBAL",
     // IP 规则
     "GEOIP,private,DIRECT,no-resolve",
     "GEOIP,CN,DIRECT,no-resolve",
-    "GEOIP,telegram,节点选择,no-resolve",
+    "GEOIP,telegram,GLOBAL,no-resolve",
     // 兜底
-    "MATCH,漏网之鱼",
+    "MATCH,GLOBAL",
   ]
 
   return config
