@@ -24,7 +24,7 @@ node -e "const yaml=require('js-yaml'),fs=require('fs'); const c=yaml.load(fs.re
 
 ## 架构要点（代码中不易直接看出）
 
-- **零自定义策略组**：v4.45 起不按协议分组、也不建 `节点选择`/`漏网之鱼`，`config["proxy-groups"] = []` 清掉订阅自带分组，内核自动生成内置 GLOBAL（填充全部节点），rules/DNS 直接引用 GLOBAL。注意自定义组不能引用 GLOBAL（内核报 `'GLOBAL' not found`），所以走"只留 GLOBAL"路线时不能保留任何自定义组。
+- **策略组全家桶 + 顶层切换**：v4.46 起生成 手动选择(select) / 自动选择(url-test) / 自动回退(fallback) / 负载均衡(load-balance) 四个策略组，全部 `include-all-proxies: true` 自动收节点；顶层「节点选择」(select) 成员为这四组 + DIRECT，rules/DNS 回源指向它。GLOBAL 保持内置自动生成（自定义组不能引用 GLOBAL，实测报 `'GLOBAL' not found`）。
 - **节点过滤 = 内核兼容性白名单**：`SUPPORTED_TYPES` 只收内核实际识别的 `type`，白名单外（easytier / tailscale / openvpn / naive / tls 等）从 `config.proxies` 彻底删除。文档收录但白名单外的类型属"有意丢弃"，不算 bug。`type: socks` 改写为 `socks5` 后透传（改写后同步更新局部 `type` 变量再入白名单判断）。
 - **规则使用 GEOSITE/GEOIP 内置**，不需要 `rule-providers` 配置块。
 - **输出始终包含**：DNS（fake-ip + ARC）、Hosts（国内/国外 DNS 固定 IP + B 站 PCDN 屏蔽）、Sniffer（TLS/QUIC/HTTP 嗅探）、规则（白名单模式 8 条）。

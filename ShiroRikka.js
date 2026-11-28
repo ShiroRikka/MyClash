@@ -1,4 +1,5 @@
-// v4.45 — 仅保留内置 GLOBAL：零自定义策略组，rules/DNS 全部直接引用 GLOBAL
+// v4.46 — 官方策略组全家桶：手动选择/自动选择(url-test)/自动回退(fallback)/负载均衡(load-balance)，
+// 顶层「节点选择」手动切换策略；include-all-proxies 自动收全部节点；保留内核兼容性白名单过滤
 function main(config) {
   // 参数校验
   if (!config || typeof config !== "object") {
@@ -9,6 +10,7 @@ function main(config) {
   const validProxies = allProxies.filter(p => p && typeof p.name === "string")
 
   const CDN = "https://cdn.jsdelivr.net/gh/"
+  const CDN_QURE = `${CDN}Koolson/Qure@master/IconSet/Color/`
 
   // ===== 节点过滤（内核兼容性，非分组用途） =====
   // 白名单 = Mihomo 内核实际识别的 type（v1.19.33 实测）。
@@ -54,9 +56,52 @@ function main(config) {
   }
 
   // ===== 策略组 =====
-  // 零自定义策略组（v4.45）：置空以清除订阅自带的分组，内核自动生成内置 GLOBAL
-  // （默认填充全部节点，rules/DNS 直接引用；v1.19.33 实测 MATCH,GLOBAL 与 #GLOBAL 标签均合法）
-  config["proxy-groups"] = []
+  // 官方文档策略类型全家桶（v4.46）：select / url-test / fallback / load-balance
+  // 各策略组用官方 include-all-proxies 字段自动收全部节点，脚本无需枚举节点名
+  const PROXY_URL = "https://www.gstatic.com/generate_204"
+  const strategyGroups = [
+    {
+      name: "手动选择",
+      type: "select",
+      icon: `${CDN_QURE}Static.png`,
+    },
+    {
+      name: "自动选择",
+      type: "url-test",
+      icon: `${CDN_QURE}Auto.png`,
+      url: PROXY_URL,
+      interval: 300,
+      lazy: true,
+      tolerance: 50,
+    },
+    {
+      name: "自动回退",
+      type: "fallback",
+      icon: `${CDN_QURE}Available.png`,
+      url: PROXY_URL,
+      interval: 300,
+      lazy: true,
+    },
+    {
+      name: "负载均衡",
+      type: "load-balance",
+      icon: `${CDN_QURE}Round_Robin.png`,
+      url: PROXY_URL,
+      interval: 300,
+      lazy: true,
+      strategy: "round-robin",
+    },
+  ]
+  config["proxy-groups"] = [
+    ...strategyGroups.map(g => ({ ...g, "include-all-proxies": true })),
+    // 顶层入口：手动切换策略（不含 GLOBAL——自定义组引用 GLOBAL 内核报 not found）
+    {
+      name: "节点选择",
+      type: "select",
+      icon: `${CDN_QURE}Proxy.png`,
+      proxies: [...strategyGroups.map(g => g.name), "DIRECT"],
+    },
+  ]
 
   // ===== DNS 配置 =====
   config.dns = {
@@ -77,8 +122,8 @@ function main(config) {
     "default-nameserver": ["223.5.5.5", "119.29.29.29"],
     "nameserver-policy": {
       "geosite:gfw": [
-        "https://dns.cloudflare.com/dns-query#GLOBAL",
-        "https://dns.google/dns-query#GLOBAL",
+        "https://dns.cloudflare.com/dns-query#节点选择",
+        "https://dns.google/dns-query#节点选择",
       ],
     },
     nameserver: [
@@ -86,8 +131,8 @@ function main(config) {
       "https://dns.doh.pub/dns-query",
     ],
     fallback: [
-      "https://dns.cloudflare.com/dns-query#GLOBAL",
-      "https://dns.google/dns-query#GLOBAL",
+      "https://dns.cloudflare.com/dns-query#节点选择",
+      "https://dns.google/dns-query#节点选择",
     ],
     "fallback-filter": {
       geoip: true,
@@ -153,13 +198,13 @@ function main(config) {
     // 国内域名直连
     "GEOSITE,CN,DIRECT",
     // 国外域名走代理
-    "GEOSITE,geolocation-!cn,GLOBAL",
+    "GEOSITE,geolocation-!cn,节点选择",
     // IP 规则
     "GEOIP,private,DIRECT,no-resolve",
     "GEOIP,CN,DIRECT,no-resolve",
-    "GEOIP,telegram,GLOBAL,no-resolve",
+    "GEOIP,telegram,节点选择,no-resolve",
     // 兜底
-    "MATCH,GLOBAL",
+    "MATCH,节点选择",
   ]
 
   return config

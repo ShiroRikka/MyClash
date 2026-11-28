@@ -85,22 +85,39 @@ for (const n of dropNodes) {
 const socksOut = result.proxies.find(p => p.name === "Socks1")
 check(!!socksOut && socksOut.type === "socks5", `Socks1 的 type 应改写为 socks5，实际 ${socksOut && socksOut.type}`)
 
-// 4. proxy-groups：零自定义组（内核自动生成内置 GLOBAL）
-check(Array.isArray(result["proxy-groups"]) && result["proxy-groups"].length === 0, `proxy-groups 应为空数组，实际 ${JSON.stringify(result["proxy-groups"])}`)
+// 4. proxy-groups：官方策略组全家桶 + 顶层节点选择
+const STRATEGY = ["手动选择", "自动选择", "自动回退", "负载均衡"]
+const STRATEGY_TYPE = { 手动选择: "select", 自动选择: "url-test", 自动回退: "fallback", 负载均衡: "load-balance" }
+check(result["proxy-groups"].length === STRATEGY.length + 1, `策略组数：预期 ${STRATEGY.length + 1}，实际 ${result["proxy-groups"].length}`)
+for (const name of STRATEGY) {
+  const g = result["proxy-groups"].find(x => x.name === name)
+  check(!!g, `缺少策略组：${name}`)
+  check(!!g && g.type === STRATEGY_TYPE[name], `${name} 类型应为 ${STRATEGY_TYPE[name]}，实际 ${g && g.type}`)
+  check(!!g && g["include-all-proxies"] === true, `${name} 应含 include-all-proxies: true`)
+  check(!!g && (g.type === "select" || g.url === "https://www.gstatic.com/generate_204"), `${name} 健康检查地址缺失`)
+}
+const nodeSelect = result["proxy-groups"].find(g => g.name === "节点选择")
+check(!!nodeSelect && nodeSelect.type === "select", "缺少顶层节点选择（select）")
+check(!!nodeSelect && JSON.stringify(nodeSelect.proxies) === JSON.stringify([...STRATEGY, "DIRECT"]), `节点选择成员应为 ${STRATEGY.join("/")} + DIRECT，实际 ${nodeSelect && JSON.stringify(nodeSelect.proxies)}`)
+// 协议时代的分组应彻底消失
+for (const stale of ["VLESS", "VMess", "Hysteria2", "自动回退-负载均衡", "VLESS-自动回退"]) {
+  check(!result["proxy-groups"].some(g => g.name === stale), `协议分组残留：${stale}`)
+}
 
-// 5. 规则与 DNS 全部引用 GLOBAL，不再引用已删除的分组
-for (const stale of ["节点选择", "漏网之鱼", "VLESS", "负载均衡"]) {
+// 5. 规则与 DNS 全部引用 节点选择，不允许再直接引用 GLOBAL
+for (const stale of ["漏网之鱼", "VLESS"]) {
   check(!JSON.stringify(result).includes(stale), `已删除分组残留引用：${stale}`)
 }
-check(result["rules"].includes("GEOSITE,geolocation-!cn,GLOBAL"), "GEOSITE,geolocation-!cn 应指向 GLOBAL")
-check(result["rules"].includes("GEOIP,telegram,GLOBAL,no-resolve"), "GEOIP,telegram 应指向 GLOBAL")
-check(result["rules"].includes("MATCH,GLOBAL"), "兜底规则应为 MATCH,GLOBAL")
-check(result.dns["nameserver-policy"]["geosite:gfw"].every(u => u.endsWith("#GLOBAL")), "nameserver-policy 应回源 #GLOBAL")
-check(result.dns.fallback.every(u => u.endsWith("#GLOBAL")), "fallback 应回源 #GLOBAL")
+check(result["rules"].includes("GEOSITE,geolocation-!cn,节点选择"), "GEOSITE,geolocation-!cn 应指向 节点选择")
+check(result["rules"].includes("GEOIP,telegram,节点选择,no-resolve"), "GEOIP,telegram 应指向 节点选择")
+check(result["rules"].includes("MATCH,节点选择"), "兜底规则应为 MATCH,节点选择")
+check(!JSON.stringify(result["rules"]).includes("GLOBAL"), "规则不应直接引用 GLOBAL")
+check(result.dns["nameserver-policy"]["geosite:gfw"].every(u => u.endsWith("#节点选择")), "nameserver-policy 应回源 #节点选择")
+check(result.dns.fallback.every(u => u.endsWith("#节点选择")), "fallback 应回源 #节点选择")
 for (const rule of result["rules"]) {
   const parts = rule.split(",")
   const target = parts[parts.length - 1] === "no-resolve" ? parts[parts.length - 2] : parts[parts.length - 1]
-  check(["GLOBAL", "DIRECT", "REJECT"].includes(target), `规则引用了未知策略：${rule}`)
+  check(["节点选择", "DIRECT", "REJECT"].includes(target), `规则引用了未知策略：${rule}`)
 }
 
 // 9. GEOIP 大写统一
@@ -125,8 +142,8 @@ check("dns.doh.pub" in result.hosts, "hosts 应含 dns.doh.pub")
 
 // 输出摘要
 console.log(`✅ 节点数：${actualCount}（${keepNodes.length} 保留 + ${dropNodes.length} 丢弃）`)
-console.log(`✅ 策略组：零自定义（内核自动生成 GLOBAL）`)
-console.log(`✅ 规则/DNS：全部引用 GLOBAL`)
+console.log(`✅ 策略组：${STRATEGY.join(" / ")} + 节点选择（顶层手动切换）`)
+console.log(`✅ 规则/DNS：全部引用 节点选择`)
 
 if (failures === 0) {
   console.log(`\n🎉 全部通过`)

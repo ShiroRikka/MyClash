@@ -1,7 +1,7 @@
 # Mihomo (Clash Meta) 覆写脚本
 
-零自定义策略组：只做节点内核兼容性过滤 + DNS/规则/嗅探配置，`proxy-groups` 置空，由内核自动生成内置 **GLOBAL**（默认填充全部节点），rules/DNS 直接引用 GLOBAL。
-**当前版本：v4.45**
+官方策略组全家桶：手动选择 / 自动选择(url-test) / 自动回退(fallback) / 负载均衡(load-balance)，顶层「节点选择」手动切换策略；各策略组用 `include-all-proxies` 自动收全部节点。另保留节点内核兼容性白名单过滤 + DNS/规则/嗅探配置。
+**当前版本：v4.46**
 
 ---
 
@@ -28,18 +28,29 @@ script:
 ## 分组架构
 
 ```
-GLOBAL (内置, select)  ← 内核自动生成，填充全部节点（脚本将 proxy-groups 置空）
+GLOBAL (内置, select)  ← 内核自动生成，填充所有策略组和节点
 │
-└─ rules / DNS 回源全部直接引用 GLOBAL
+├─ 节点选择 (select)          ← 顶层入口，rules/DNS 回源指向这里，手动切换策略
+│   ├─ 手动选择 (select, include-all-proxies)        ← 手动挑节点
+│   ├─ 自动选择 (url-test, include-all-proxies)      ← 自动选延迟最低（tolerance 50ms）
+│   ├─ 自动回退 (fallback, include-all-proxies)      ← 按顺序挑第一个可用节点
+│   ├─ 负载均衡 (load-balance, include-all-proxies)  ← round-robin 轮询
+│   └─ DIRECT
 ```
 
 ### 分组说明
 
 | 分组 | 类型 | 说明 |
 |------|------|------|
-| **GLOBAL** | 内置 `select` | mihomo 预置策略组（见官方文档 [built-in.md](https://wiki.metacubex.one/config/proxy-groups/built-in/)），默认填充所有代理组和代理节点；本脚本置空 `proxy-groups`，故其内容即全部节点 |
+| **节点选择** | `select` | 顶层入口，成员为四个策略组 + DIRECT，rules/DNS 全部指向它 |
+| **手动选择** | `select` | 手动挑节点 |
+| **自动选择** | `url-test` | 定时测速选延迟最低节点，tolerance 50ms 防抖动 |
+| **自动回退** | `fallback` | 按节点顺序选第一个可用者，稳定优先 |
+| **负载均衡** | `load-balance` | round-robin 轮询分发（可改 consistent-hashing / sticky-sessions） |
+| **GLOBAL** | 内置 | 内核自动生成（见官方文档 [built-in.md](https://wiki.metacubex.one/config/proxy-groups/built-in/)），填充所有策略组和节点，供 `mode: global` 使用 |
 
-> **为什么能只用 GLOBAL**：v1.19.33 实测 `MATCH,GLOBAL` 是合法规则目标、DNS `#GLOBAL` 回源标签合法、自定义组引用 GLOBAL 反而报 `'GLOBAL' not found`——所以"只留 GLOBAL"可行，而任何自定义组都需要额外的分组做成员载体。代价是兜底流量（MATCH）始终跟随 GLOBAL 所选节点，无法在面板一键切直连（国内流量已由 CN 规则直连，影响很小）。
+> **include-all-proxies**：官方字段，自动引入全部出站代理（按名称排序），脚本无需枚举节点名。
+> **为什么策略组里没有 GLOBAL**：内核实测自定义组的 `proxies` 不能引用 GLOBAL（报 `'GLOBAL' not found`），GLOBAL 只能作为内置组独立存在。
 
 ---
 
@@ -72,15 +83,15 @@ GEOSITE,private,DIRECT
 GEOSITE,CN,DIRECT
 
 # 国外域名走代理（含 GFW、Google、Telegram 等）
-GEOSITE,geolocation-!cn,GLOBAL
+GEOSITE,geolocation-!cn,节点选择
 
 # IP 规则
 GEOIP,private,DIRECT,no-resolve
 GEOIP,CN,DIRECT,no-resolve
-GEOIP,telegram,GLOBAL,no-resolve
+GEOIP,telegram,节点选择,no-resolve
 
-# 兜底 → GLOBAL（跟随面板中 GLOBAL 所选节点）
-MATCH,GLOBAL
+# 兜底 → 节点选择（在面板中切换其所选策略）
+MATCH,节点选择
 ```
 
 ### 规则说明
@@ -130,13 +141,13 @@ dns:
   # GFW 域名 DNS（通过代理防污染）
   nameserver-policy:
     "geosite:gfw":
-      - https://dns.cloudflare.com/dns-query#GLOBAL
-      - https://dns.google/dns-query#GLOBAL
+      - https://dns.cloudflare.com/dns-query#节点选择
+      - https://dns.google/dns-query#节点选择
 
   # 非国内域名 DNS（通过代理防污染）
   fallback:
-    - https://dns.cloudflare.com/dns-query#GLOBAL
-    - https://dns.google/dns-query#GLOBAL
+    - https://dns.cloudflare.com/dns-query#节点选择
+    - https://dns.google/dns-query#节点选择
 
   fallback-filter:
     geoip: true
@@ -173,7 +184,7 @@ hosts:
 
 ```bash
 npm install
-npm test    # 运行回归测试（内存加载 ShiroRikka.js，节点过滤用例 + GLOBAL 引用验证）
+npm test    # 运行回归测试（内存加载 ShiroRikka.js，节点过滤 + 策略组结构验证）
 ```
 
 准备测试配置 `Proxies.yaml`（需含 `proxies` 数组，每个节点需 `type` 和 `name` 字段）：
@@ -206,7 +217,7 @@ node -e "
 
 ```
 MyClash/
-├── ShiroRikka.js    # 主脚本 (v4.45) — 零自定义策略组 + 内核兼容性白名单 + GEOSITE/GEOIP 内置规则
+├── ShiroRikka.js    # 主脚本 (v4.46) — 官方策略组全家桶 + 内核兼容性白名单 + GEOSITE/GEOIP 内置规则
 ├── README.md        # 本文档
 ├── AGENTS.md        # 开发规范与注意事项
 └── package.json     # 项目依赖
